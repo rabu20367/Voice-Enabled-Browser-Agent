@@ -53,9 +53,9 @@ class Config:
     
     def validate(self) -> bool:
         """Validate required configuration"""
-        required_keys = ["DEEPGRAM_API_KEY", "BROWSERBASE_API_KEY", "OPENAI_API_KEY"]
-        missing = [key for key in required_keys if not getattr(self, key.lower().replace("_", "_"))]
+        required_attrs = ["deepgram_api_key", "browserbase_api_key", "openai_api_key"]
+        missing = [attr for attr in required_attrs if not getattr(self, attr)]
         
         if missing:
-            raise ValueError(f"Missing required environment variables: {missing}")
+            raise ValueError(f"Missing required configuration: {missing}")
         return True

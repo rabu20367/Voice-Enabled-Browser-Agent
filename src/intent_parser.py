@@ -49,6 +49,9 @@ class StreamingIntentParser:
             # Medium confidence - add to pending for confirmation
             self.pending_commands.append(command)
             return {"action": "confirmation_needed", "command": command}
+        elif command and command.get("confidence", 0) > 0.3:
+            # Low confidence - require clarification
+            return {"action": "clarification_needed", "command": command, "message": f"I'm not sure about '{transcript}'. Could you please clarify what you'd like me to do?"}
         else:
             return None
     

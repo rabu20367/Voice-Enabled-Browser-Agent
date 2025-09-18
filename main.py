@@ -396,6 +396,29 @@ class VoiceEnabledBrowserAgent:
                         case 'metrics':
                             updateMetrics(data.metrics);
                             break;
+                        case 'confirmation':
+                            showConfirmationDialog(data.message);
+                            break;
+                        case 'tts_feedback':
+                            speakText(data.message);
+                            break;
+                    }
+                }
+                
+                function showConfirmationDialog(message) {
+                    if (confirm(message)) {
+                        ws.send(JSON.stringify({type: 'confirmation_response', confirmed: true}));
+                    } else {
+                        ws.send(JSON.stringify({type: 'confirmation_response', confirmed: false}));
+                    }
+                }
+                
+                function speakText(text) {
+                    if ('speechSynthesis' in window) {
+                        const utterance = new SpeechSynthesisUtterance(text);
+                        utterance.rate = 0.9;
+                        utterance.pitch = 1;
+                        speechSynthesis.speak(utterance);
                     }
                 }
                 
@@ -502,9 +525,24 @@ class VoiceEnabledBrowserAgent:
                 
         except Exception as e:
             logger.error(f"Error processing message: {e}")
+            # Track error in performance monitor
+            self.performance_monitor.track_error(f"websocket_error: {type(e).__name__}")
             await websocket.send_json({
                 "type": "error",
                 "message": f"Error: {str(e)}"
+            })
+    
+    async def process_audio_data(self, websocket: WebSocket, session_id: str, audio_data: bytes):
+        """Process incoming audio data and send to Deepgram"""
+        try:
+            # Send audio data to Deepgram for real-time processing
+            await self.voice_processor.send_audio(audio_data)
+        except Exception as e:
+            logger.error(f"Error processing audio data: {e}")
+            self.performance_monitor.track_error(f"audio_processing_error: {type(e).__name__}")
+            await websocket.send_json({
+                "type": "error",
+                "message": f"Audio processing error: {str(e)}"
             })
     
     async def start_voice_session(self, websocket: WebSocket, session_id: str):

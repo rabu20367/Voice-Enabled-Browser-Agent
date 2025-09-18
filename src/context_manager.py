@@ -6,6 +6,7 @@ Key Innovation: Real-time context updates with intelligent pruning
 import json
 import logging
 import uuid
+import asyncio
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -19,6 +20,7 @@ class ConversationContext:
         self.sessions: Dict[str, Dict[str, Any]] = {}
         self.sessions_dir = Path("sessions")
         self.sessions_dir.mkdir(exist_ok=True)
+        self._locks: Dict[str, asyncio.Lock] = {}
     
     async def create_session(self) -> str:
         """Create a new conversation session"""
@@ -45,25 +47,30 @@ class ConversationContext:
             logger.warning(f"Session {session_id} not found")
             return
         
-        interaction = {
-            "command": command,
-            "result": result,
-            "timestamp": datetime.now().isoformat(),
-            "screenshot": result.get("screenshot") if result.get("action") == "navigate" else None
-        }
+        # Get or create lock for this session
+        if session_id not in self._locks:
+            self._locks[session_id] = asyncio.Lock()
         
-        self.sessions[session_id]["history"].append(interaction)
-        
-        # Update current state
-        self._update_current_state(session_id, command, result)
-        
-        # Prune old history to maintain performance
-        self._prune_history(session_id)
-        
-        # Save session to disk
-        await self._save_session(session_id)
-        
-        logger.info(f"Updated session {session_id}")
+        async with self._locks[session_id]:
+            interaction = {
+                "command": command,
+                "result": result,
+                "timestamp": datetime.now().isoformat(),
+                "screenshot": result.get("screenshot") if result.get("action") == "navigate" else None
+            }
+            
+            self.sessions[session_id]["history"].append(interaction)
+            
+            # Update current state
+            self._update_current_state(session_id, command, result)
+            
+            # Prune old history to maintain performance
+            self._prune_history(session_id)
+            
+            # Save session to disk
+            await self._save_session(session_id)
+            
+            logger.info(f"Updated session {session_id}")
     
     def _update_current_state(self, session_id: str, command: Dict[str, Any], result: Dict[str, Any]) -> None:
         """Update current state based on command and result"""

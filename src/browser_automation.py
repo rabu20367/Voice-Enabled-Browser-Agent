@@ -129,10 +129,14 @@ class StreamingBrowserAgent:
         pass
     
     async def execute_streaming_command(self, command: Dict[str, Any], 
-                                      context: Dict[str, Any]) -> Dict[str, Any]:
-        """Execute command with real-time feedback"""
+                                      context: Dict[str, Any], session_id: str = None) -> Dict[str, Any]:
+        """Execute command with real-time feedback and context awareness"""
         try:
             action = command.get("action", "").lower()
+            
+            # Check for chained commands based on context
+            if self._is_chained_command(command, context):
+                return await self._execute_chained_command(command, context, session_id)
             
             # Execute action based on type
             if action == "navigate":
@@ -149,12 +153,118 @@ class StreamingBrowserAgent:
                 return await self._add_to_cart(command, context)
             elif action == "checkout":
                 return await self._checkout(command, context)
+            elif action == "sort":
+                return await self._sort(command, context)
+            elif action == "filter":
+                return await self._filter(command, context)
             else:
                 return {"status": "error", "message": f"Unknown action: {action}"}
                 
         except Exception as e:
             logger.error(f"Command execution error: {e}")
             return {"status": "error", "message": str(e)}
+    
+    def _is_chained_command(self, command: Dict[str, Any], context: Dict[str, Any]) -> bool:
+        """Check if command is part of a multi-step workflow"""
+        recent_actions = context.get("recent_actions", [])
+        if not recent_actions:
+            return False
+        
+        # Check for common chained patterns
+        chained_patterns = [
+            ("search", "sort"),
+            ("search", "filter"),
+            ("search", "extract"),
+            ("navigate", "search"),
+            ("extract", "add_to_cart"),
+            ("add_to_cart", "checkout")
+        ]
+        
+        last_action = recent_actions[-1].get("action")
+        current_action = command.get("action")
+        
+        return (last_action, current_action) in chained_patterns
+    
+    async def _execute_chained_command(self, command: Dict[str, Any], context: Dict[str, Any], session_id: str) -> Dict[str, Any]:
+        """Execute chained command with context from previous actions"""
+        try:
+            # Get previous action context
+            recent_actions = context.get("recent_actions", [])
+            dom_snapshot = context.get("dom_snapshot", {})
+            
+            # Execute with enhanced context
+            result = await self.execute_streaming_command(command, context, session_id)
+            
+            # Add chaining metadata
+            result["chained"] = True
+            result["previous_action"] = recent_actions[-1] if recent_actions else None
+            
+            return result
+        except Exception as e:
+            logger.error(f"Chained command execution error: {e}")
+            return {"status": "error", "message": f"Chained command failed: {str(e)}"}
+    
+    async def _sort(self, command: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
+        """Sort elements on the page"""
+        try:
+            sort_by = command.get("value", "price")
+            
+            # Find sort dropdown or button
+            sort_selectors = [
+                f'select[name*="sort"]',
+                f'button[data-sort*="{sort_by}"]',
+                f'[aria-label*="sort"]'
+            ]
+            
+            for selector in sort_selectors:
+                element = await self.page.query_selector(selector)
+                if element:
+                    await element.click()
+                    await self.page.wait_for_load_state("networkidle")
+                    break
+            
+            return {
+                "status": "success",
+                "action": "sort",
+                "value": sort_by,
+                "screenshot": await self._capture_screenshot(),
+                "response": f"Sorted by {sort_by}"
+            }
+        except Exception as e:
+            return {"status": "error", "message": f"Sort failed: {str(e)}"}
+    
+    async def _filter(self, command: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
+        """Filter elements on the page"""
+        try:
+            filter_value = command.get("value", "")
+            
+            # Find filter input or button
+            filter_selectors = [
+                'input[placeholder*="filter"]',
+                'input[name*="filter"]',
+                f'button[data-filter*="{filter_value}"]'
+            ]
+            
+            for selector in filter_selectors:
+                element = await self.page.query_selector(selector)
+                if element:
+                    if element.tag_name.lower() == 'input':
+                        await element.fill(filter_value)
+                        await element.press("Enter")
+                    else:
+                        await element.click()
+                    await self.page.wait_for_load_state("networkidle")
+                    break
+            
+            return {
+                "status": "success",
+                "action": "filter",
+                "value": filter_value,
+                "screenshot": await self._capture_screenshot(),
+                "response": f"Filtered by {filter_value}"
+            }
+        except Exception as e:
+            return {"status": "error", "message": f"Filter failed: {str(e)}"}
     
     async def _navigate(self, command: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
         """Navigate to URL with real-time feedback"""
